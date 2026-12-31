@@ -70,6 +70,17 @@ four reject the destroyed binding. Failures identify the method or capacity.
   filter selects its only partner. Complete anchor forces sum to that matrix
   entry (AC-1).
 
+## Failed Step Divisor
+
+- Given a successful positive step, the cached contact divisor equals its dt.
+- When `WorkerStep.DispatchErrorSurvivesFetchCallbacks` in
+  `tests/c_unittests/test_worker_step.cpp` injects a dispatch error at twice that
+  dt, the task fails and retains the successful contact divisor (AC-3).
+- When `GpuStepErrorGpuTest.SyncFailureSurvivesDisabledLogging` and
+  `AsyncFailureSurvivesDisabledLogging` in `tests/c_unittests/test_step_errors.cpp`
+  stop GPU simulation with CUDA abort mode and step at twice the successful dt,
+  both paths retain that divisor in readback and DirectGPU modes (AC-3).
+
 ## Deprecated Alias Compatibility
 
 - C `DeprecatedAggregateContactAliases` and Python
@@ -98,3 +109,8 @@ four reject the destroyed binding. Failures identify the method or capacity.
 - Manual compiler validation references every C contact-binding function with
   deprecated-declaration warnings enabled and confirms a diagnostic for each.
   Including the C header without calling these functions remains valid (AC-4).
+- `test_contact_binding_factory_deprecation` and the existing
+  `test_contact_binding_advanced.py` warning match require the
+  `contact bindings are deprecated` prefix and the session read name in the
+  warning text. `test_legacy_c_successor_messages` in `ovphysx/tests/python_tests/cpu_tests/test_legacy_successor_messages.py` checks every C declaration (AC-4).
+  `ovphysx_contact_binding_get_filter_paths` also states that resolved filter-path lookup has no direct successor.

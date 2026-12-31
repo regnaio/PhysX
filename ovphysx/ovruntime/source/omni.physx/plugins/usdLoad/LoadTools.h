@@ -7,6 +7,9 @@
  *
  * @implements REQ-LOAD-OBJECTDB-001
  * @covers AC-1 AC-2 AC-3 AC-4
+ *
+ * @implements REQ-PARSE-CONSUMER-001
+ * @covers AC-25
  */
 #pragma once
 
@@ -110,13 +113,18 @@ using JointPathIndexMap = std::unordered_map<omni::physics::parse::ObjectKey, si
 // set is just a KeySet used for membership tests.
 using PathSet = KeySet;
 using BodyMap = std::unordered_map<omni::physics::parse::ObjectKey, BodyDescAndColliders, omni::physics::parse::ObjectKey::Hash>;
+// The entries of a BodyMap in the order they were added, which is scan order. Bodies are created
+// from this, the last added first: the map itself iterates by the numbers its keys carry, and under
+// ovstage those differ from process to process. Last first is the required direction: first to last
+// measured slower for articulations piled on each other (REQ-PARSE-CONSUMER-001 AC-25).
+using BodyOrder = std::vector<BodyMap::value_type*>;
 using BodyVector = std::vector<std::pair<omni::physics::parse::ObjectKey, BodyDescAndColliders>>;
 using JointMap = std::unordered_map<omni::physics::parse::ObjectKey, omni::physx::usdparser::PhysxJointDesc*, omni::physics::parse::ObjectKey::Hash>;
 using JointUnorderedMap =
     std::unordered_map<omni::physics::parse::ObjectKey, omni::physx::usdparser::PhysxJointDesc*, omni::physics::parse::ObjectKey::Hash>;
-using ArticulationMap = std::unordered_map<omni::physics::parse::ObjectKey,
-                                           std::vector<omni::physx::usdparser::PhysxArticulationDesc*>,
-                                           omni::physics::parse::ObjectKey::Hash>;
+// Articulation descs in scan order. Articulations are created from this, the last articulation prim
+// first, for the reason given at BodyOrder (REQ-PARSE-CONSUMER-001 AC-25).
+using ArticulationVector = std::vector<omni::physx::usdparser::PhysxArticulationDesc*>;
 using CollisionBlockPair = std::pair<omni::physics::parse::ObjectKey, omni::physics::parse::ObjectKey>;
 using CollisionPairVector = std::vector<CollisionBlockPair>;
 using CollisionGroupsMap = std::unordered_map<omni::physics::parse::ObjectKey,
@@ -228,6 +236,14 @@ public:
                                           omni::physics::parse::ObjectKey::Hash>;
 
     void setParentResolver(ParentResolver resolver);
+    void reserveAdditional(size_t paths, size_t schemas)
+    {
+        mKeyMap.reserve(mKeyMap.size() + paths);
+        mKeyPathText.reserve(mKeyPathText.size() + paths);
+        mKeySchemaAPIMap.reserve(mKeySchemaAPIMap.size() + schemas);
+        mPrimHierarchyStorage.reserveAdditional(paths);
+    }
+
 
     /*
      * Create a new entry at the given path.
@@ -243,6 +259,10 @@ public:
     // mKeyPathText so removeEntry/removeEntries can undo the row (REQ-LOAD-OBJECTDB-001).
     void findOrCreateEntry(omni::physics::parse::ObjectKey key, std::string_view pathText, ObjectCategory category, ObjectId newEntryId);
     void findOrCreateEntryWithoutHierarchyStorage(omni::physics::parse::ObjectKey key, ObjectCategory category, ObjectId newEntryId);
+    // The path half of the pathText overload above: the hierarchy row and the remembered path,
+    // without an entry. A caller that records many paths ahead of their entries (a compiled-cache
+    // restore) adds each entry with findOrCreateEntryWithoutHierarchyStorage later.
+    void recordPathText(omni::physics::parse::ObjectKey key, std::string_view pathText);
 
     /*
      * Return the set of entries at the given path.  If the path has not had entries
@@ -305,6 +325,11 @@ public:
     }
 
     uint64_t getSchemaAPIs(omni::physics::parse::ObjectKey key) const;
+    // Export runtime-owned schema state without rediscovering the source graph.
+    const KeySchemaApiMap& getSchemaAPIMap() const
+    {
+        return mKeySchemaAPIMap;
+    }
 
 
     /*
@@ -391,9 +416,14 @@ inline void ObjectDb::findOrCreateEntry(omni::physics::parse::ObjectKey key, Obj
 inline void ObjectDb::findOrCreateEntry(omni::physics::parse::ObjectKey key, std::string_view pathText,
                                         ObjectCategory category, ObjectId newEntryId)
 {
+    recordPathText(key, pathText);
+    findOrCreateEntryWithoutHierarchyStorage(key, category, newEntryId);
+}
+
+inline void ObjectDb::recordPathText(omni::physics::parse::ObjectKey key, std::string_view pathText)
+{
     mPrimHierarchyStorage.addPrim(std::string(pathText));
     mKeyPathText[key].assign(pathText.data(), pathText.size());
-    findOrCreateEntryWithoutHierarchyStorage(key, category, newEntryId);
 }
 
 inline void ObjectDb::findOrCreateEntryWithoutHierarchyStorage(omni::physics::parse::ObjectKey key,

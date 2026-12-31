@@ -4,6 +4,9 @@
 // @implements REQ-EVENT-QUEUE-001
 // @covers AC-4
 
+// @implements REQ-SIM-PROFILER-002
+// @covers AC-1
+
 #pragma once
 #include <carb/tasking/TaskingUtils.h>
 #include "AttachmentEvents.h"
@@ -164,8 +167,7 @@ public:
                             uint64_t readOrdinal,
                             AttachOvstageBackingStageHandle backingStage,
                             uint64_t effectiveBackingStageId,
-                            const PhysxAttachOptions& options,
-                            bool startConfiguredRecording = true);
+                            const PhysxAttachOptions& options);
     // Pull + apply ovstage change deltas over an explicit ordinal range (ADR-0003 M3).
     bool physXUpdateFromOvStage(omni::physics::AttachHandle attach, uint64_t fromOrdinal, uint64_t toOrdinal);
 
@@ -501,7 +503,7 @@ private:
 
     // profiling
     std::atomic<bool> mEnablePVDProfile{ false };
-    std::atomic<bool> mEnableProfile{ true }; // do own top level profiling for now
+    std::atomic<bool> mEnableProfile{ false }; // Collect only when a profiling consumer opts in.
     ProfileStatsVector mProfileStats;
     CrossThreadProfileMap mCrossProfileStats;
     ProfileEventMap mProfileStatsSubscriptions;

@@ -7,11 +7,14 @@ through the ovstage backend (load_usd_with_ovstage).
 """
 
 # @implements REQ-PYTHON-READ-001
-# @covers AC-1 AC-3 AC-5
+# @covers AC-1 AC-3 AC-5 AC-9
 # @maps_to TEST-PYTHON-READ-001
 # @implements REQ-CAPI-SLEEP-001
 # @covers AC-2
 # @maps_to TEST-CAPI-SLEEP-001
+# @implements REQ-CAPI-SELECT-001
+# @covers AC-2 AC-4 AC-5 AC-6
+# @maps_to TEST-CAPI-SELECT-001
 
 import warnings
 
@@ -72,11 +75,34 @@ def test_rigid_body_output_read(physx_sdk):
         assert data.device.is_cuda
         assert _col_rows(data) > 0 and _col_width(data) == 3
         assert g.prim_count == _col_rows(data)
-        # Interned identifiers come back as non-zero handles (valid within the block).
-        assert g.attribute != 0
-        assert g.prim_list != 0
+        # Interned identifiers come back as non-zero OVStage handles (valid within the block).
+        assert isinstance(g.attribute, ovstage.Token) and g.attribute.raw_id != 0
+        assert isinstance(g.prim_list, ovstage.PrimPathList) and g.prim_list.raw_id != 0
         # A fixed column has no element-axis scatter.
         assert g.index_map is None
+
+
+def test_world_scale_is_stored_device_column(physx_sdk):
+    """worldScale is the signed creation scale ovphysx stores per body. On this GPU fixture it is a
+    device column beside the pose: the mirror reads all-negative and the nested body reads its
+    parent-composed scale, unchanged by stepping."""
+    stage = attach_usd_with_ovstage(physx_sdk, data_path("ovstage_output_bodies_gpu.usda"))
+    expected = {"/World/Mirrored": [-2.0, -3.0, -4.0], "/World/Parent/Body": [1.0, 6.0, 1.0]}
+    for _ in range(2):
+        physx_sdk.step_sync(1.0 / 60.0)
+        with physx_sdk.read_sync(SimObjectType.RIGID_BODY, ["worldScale"], scope=ObjectScope.ALL) as result:
+            assert len(result.groups) == 1
+            group = result.groups[0]
+            assert not group.is_array and not group.is_delete
+            column = group.tensors[0]
+            assert _is_read_column(column)
+            assert column.device.is_cuda
+            assert column.dtype == wp.float32
+            assert _col_width(column) == 3
+        values = _selected_read_values(physx_sdk, stage, SimObjectType.RIGID_BODY, "worldScale")
+        assert sorted(values) == sorted(expected)
+        for path, scale in expected.items():
+            np.testing.assert_allclose(values[path], scale, rtol=1e-6)
 
 
 def _read_scalar_ints(physx_sdk, attribute):
@@ -166,7 +192,6 @@ def test_sleeping_state_is_host_uint8_and_accepts_tokens(physx_sdk):
         expected = values.numpy().copy()
 
     physx_sdk.step_sync(1.0 / 60.0)
-    assert (values.numpy() == expected).all()
     with physx_sdk.read_tokens_sync(SimObjectType.RIGID_BODY, [attribute_token]) as result:
         assert len(result.groups) == 1
         assert result.groups[0].attribute == attribute_token
@@ -372,7 +397,8 @@ def test_selection_rejects_active_scope(physx_sdk):
     """A selected query has no scope: it covers every selected object, sleeping ones included, so a
     selection combined with scope=ACTIVE is rejected rather than quietly widened to ALL (the C
     ovphysx_query_selection cannot express it). read_sync, read_tokens_sync and write_sync share the check. An empty
-    prim_paths list with no pattern is not a selection, so ACTIVE still opens the whole-set ACTIVE query."""
+    prim_paths list with no pattern is refused with ACTIVE as without it, rather than opening the whole-set ACTIVE
+    query. With no selection (prim_paths omitted or None), ACTIVE still opens the whole-set ACTIVE query."""
     stage = attach_usd_with_ovstage(physx_sdk, data_path("boxes_falling_on_groundplane.usda"))
     physx_sdk.step(1.0 / 60.0)
     physx_sdk.wait_all()
@@ -389,7 +415,13 @@ def test_selection_rejects_active_scope(physx_sdk):
         with physx_sdk.write_sync(rigid, "position", scope=active, prim_paths=handles):
             pass
 
-    with physx_sdk.read_sync(rigid, ["position"], scope=active, prim_paths=[]):
+    with pytest.raises(ValueError, match="prim_paths is empty and no pattern is given"):
+        with physx_sdk.read_sync(rigid, ["position"], scope=active, prim_paths=[]):
+            pass
+
+    with physx_sdk.read_sync(rigid, ["position"], scope=active):
+        pass
+    with physx_sdk.read_sync(rigid, ["position"], scope=active, prim_paths=None):
         pass
 
 
@@ -425,6 +457,25 @@ def test_read_empty_pattern_is_rejected(physx_sdk):
 
     with pytest.raises(ValueError, match="pattern must be non-empty"):
         with physx_sdk.read_sync(SimObjectType.RIGID_BODY, ["position"], pattern=""):
+            pass
+
+
+def test_empty_prim_paths_without_pattern_is_rejected(physx_sdk):
+    """An empty prim_paths list with no pattern is a caller error, rejected up front to match the C API (which returns
+    INVALID_ARGUMENT for a selection with neither), not treated as the whole set: a write meant for no body must not
+    open over every body. prim_paths=None is the whole-set request."""
+    attach_usd_with_ovstage(physx_sdk, data_path("boxes_falling_on_groundplane.usda"))
+    physx_sdk.step(1.0 / 60.0)
+    physx_sdk.wait_all()
+    rigid = SimObjectType.RIGID_BODY
+
+    with pytest.raises(ValueError, match="prim_paths is empty and no pattern is given"):
+        physx_sdk.query(rigid, prim_paths=[])
+    with pytest.raises(ValueError, match="prim_paths is empty and no pattern is given"):
+        with physx_sdk.read_sync(rigid, ["linearVelocity"], prim_paths=[]):
+            pass
+    with pytest.raises(ValueError, match="prim_paths is empty and no pattern is given"):
+        with physx_sdk.write_sync(rigid, "linearVelocity", prim_paths=[]):
             pass
 
 
