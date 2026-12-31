@@ -1,6 +1,6 @@
 `./physx/source/compiler/cmake/emscripten/PhysXWasmBindings.cmake`
 ```cmake
--s ENVIRONMENT=web,worker # toggle between `web` to `node` to build for both platforms
+-sENVIRONMENT=web,worker # toggle between `web,worker` and `node,worker` to build for both platforms
 ```
 
 `./physx/include/foundation/PxPreprocessor.h`
